@@ -5,3 +5,7 @@ node_modules/
 __pycache__/
 */__pycache__/
 *.log
+
+# runtime artifacts
+storage/
+data/*.db

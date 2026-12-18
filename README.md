@@ -1,182 +1,115 @@
-# AV26-001
+# SecureEye
 
-AV26-001 is a split security-and-response demo with two independent dashboards that run from the same frontend launcher:
+A camera-monitoring system with two jobs: notice when a camera is being tampered with, and notice when something in front of it has gone wrong. Every alert is checked twice, once by a model and once by a person, before anyone is dispatched.
 
-- `Tamper Resistance`
-- `Crisis Response`
+Built as a hackathon project. The UI still carries its working name, AV26-001.
 
-The project is designed to demonstrate two separate workflows without merging them into one mixed interface.
+![SecureEye launcher](docs/launcher.jpg)
 
-## What the project demonstrates
+## What it does
 
-### 1. Tamper Resistance
+### Tamper Resistance
 
-The tamper side focuses on integrity monitoring and visual verification. It is intended to show how a system can watch for suspicious activity, surface security-related signals, and present them in a minimal operator dashboard.
+Watches the feed itself for interference and tries to keep it usable.
 
-Core ideas demonstrated here:
+| Check | Method |
+| --- | --- |
+| Blur | Laplacian variance, with an unsharp-mask repair pass |
+| Shake | Dense optical flow (Farneback) |
+| Camera repositioning | Frame-to-frame shift, smoothed with a moving average |
+| Glare and low light | Saturation check, then CLAHE and multi-scale retinex rescue |
+| Replay / liveness | An HMAC-derived RGB watermark is embedded per frame and validated on upload |
+| Audio | Offline keyword spotting with PocketSphinx |
 
-- tamper-focused UI and backend flow
-- live monitoring style layout
-- separate runtime from the crisis module
-- camera/video-based evidence handling
+Incidents are written to a local SQLite database with the evidence frame attached.
 
-### 2. Crisis Response
+### Crisis Response
 
-The crisis side is a separate emergency-response dashboard for fire and fall scenarios.
+Detects fire and falls in video, with two gates before an alert counts.
 
-Core ideas demonstrated here:
+1. **Gate 1, model pre-screen.** A YOLOv8 model flags fire or a fallen person. Fire must persist across consecutive frames. A fall opens a short recovery window, and if the person gets back up the alert is dropped.
+2. **Gate 2, human confirmation.** The server builds a 7-second clip from a rolling pre-event buffer plus post-event frames and emails it to the responsible authority with three one-click responses: dispatch, send the on-site team, or mark as a false alarm. Dispatch status only changes after a person responds.
 
-- separate fire detection workflow
-- separate fall detection workflow
-- single alert card design for clean operator attention
-- clear response status display
-- action status such as ambulance or fire engine deployment
+The dashboard shows one active alert at a time, the live frame, and the response state.
 
-The crisis dashboard uses your local uploads:
+## Architecture
 
-- `videos/` for sample input clips
-- `models/` for `.pt` weights
+```text
+                      Vite + React (port 4173)
+                 /            |              \
+          launcher       tamper.html      crisis.html
+                              |                |
+                    Flask + Socket.IO     FastAPI
+                      app.py :5000     crisis_server.py :8000
+                              |                |
+                 OpenCV checks, watermark,   YOLOv8 fire + fall,
+                 SQLite incident log         Gate 1 -> Gate 2 email
+```
 
-### 3. Shared launcher
+The two modules share a launcher but run as separate backends, so either can be demoed alone.
 
-When you open the root frontend, you see a brief project overview and two launch options:
+## Setup
 
-- `Tamper Resistance`
-- `Crisis Response`
-
-This keeps the demos separate while still giving you one entry point.
-
-## Project structure
-
-The project is organized so the two demos stay isolated.
-
-### Frontend entry points
-
-- `src/pages/Home.tsx` - launcher page
-- `src/pages/TamperSurveillance.tsx` - tamper dashboard
-- `src/pages/CrisisResponse.tsx` - crisis dashboard
-- `src/tamper-main.tsx` - tamper entry bundle
-- `src/crisis-main.tsx` - crisis entry bundle
-
-### Frontend routes and pages
-
-- `index.html` - launcher route
-- `tamper.html` - tamper demo route
-- `crisis.html` - crisis demo route
-- `vite.config.ts` - multi-page Vite config
-
-### Crisis backend
-
-- `crisis_server.py` - crisis detection server
-- `src/hooks/use-crisis-status.ts` - crisis polling hook
-- `src/lib/crisis-types.ts` - shared crisis data types
-- `src/lib/crisis-mock.ts` - fallback/mock data helpers
-
-### Tamper backend and support code
-
-- `app.py` - main backend entry
-- `backend/database.py` - persistence layer
-- `backend/tamper_detector.py` - tamper detection logic
-- `backend/watermark_*.py` - watermark embed/extract/validate flow
-- `backend/glare_rescue.py` - glare-handling support
-- `backend/pocketsphinx_recognizer.py` - speech recognizer support
-
-### Utility scripts
-
-- `scripts/dynamic_watermarker.py`
-- `scripts/liveness.py`
-- `scripts/low_light.py`
-- `scripts/sensor_test.py`
-
-## How it works
-
-### Dashboard launch flow
-
-Open the root frontend and choose one of the demos:
-
-1. `Tamper Resistance`
-2. `Crisis Response`
-
-Each demo opens as a separate dashboard so the experiences remain isolated.
-
-### Tamper runtime
-
-The tamper side is intended for monitoring and verification tasks. It uses its own backend and frontend bundle and is not merged with the crisis pipeline.
-
-### Crisis runtime
-
-The crisis side processes uploaded videos and model files separately from tamper.
-
-Model convention:
-
-- `models/best.pt` for fire detection
-- `models/yolov8n.pt` for fall detection
-
-Video convention:
-
-- add your sample clips to `videos/`
-- select the clip from the crisis dashboard
-
-The crisis dashboard is intentionally minimal:
-
-- one active alert card
-- one main video panel
-- one response state area
-- one control area for choosing clips
-
-## Local setup
-
-### Frontend
-
-Install dependencies and run the app:
+Prerequisites: Python 3.10+, Node.js 18+, and a webcam for the tamper module.
 
 ```bash
+git clone https://github.com/ananyap1119/secure-eye.git
+cd secure-eye
+
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
 npm install
-npm run dev
 ```
 
-If the project is configured with the Vite dev server used in this repo, open:
+`PyAudio` and `pocketsphinx` need system audio libraries on some platforms. They are only used by the audio check; the rest of the tamper module works without them.
 
-- `http://localhost:4173/`
+## Run
 
-### Crisis backend
-
-Run the crisis server separately if you want live crisis inference:
+Use three terminals.
 
 ```bash
-python crisis_server.py
+npm run dev                # frontend, http://localhost:4173
+python crisis_server.py    # crisis backend, port 8000
+python app.py              # tamper backend, port 5000
 ```
 
-### Tamper backend
+Open `http://localhost:4173` and pick a module.
 
-Run the main backend separately for the tamper workflow:
+The crisis module ships with sample clips in `videos/` and weights in `models/` (`best.pt` for fire, `yolov8n.pt` for people and falls). Add your own clips to `videos/` and choose them from the dashboard.
 
-```bash
-python app.py
+### Gate 2 email (optional)
+
+Without these, Gate 1 still runs and alerts appear on the dashboard. To send confirmation emails, create a `.env` in the repo root and install `python-dotenv`:
+
+```ini
+CRISIS_GMAIL_USER=
+CRISIS_GMAIL_PASSWORD=
+CRISIS_FIRE_AUTHORITY_EMAIL=
+CRISIS_FALL_AUTHORITY_EMAIL=
+CRISIS_CONFIRM_URL=http://localhost:8000
 ```
 
-## Folder conventions
+Use a Gmail app password, not your account password. Check the configuration at `http://localhost:8000/gate2/test`.
 
-Use these folders for local assets:
+## Layout
 
-- `videos/` - sample crisis clips
-- `models/` - `.pt` model weights
+```text
+app.py                    tamper backend (Flask + Socket.IO)
+crisis_server.py          crisis backend (FastAPI), Gate 1 logic
+crisis_gate2.py           Gate 2 clip email and confirm links
+backend/tamper_detector.py   blur, shake, glare, reposition checks
+backend/watermark_*.py    embed, extract and validate the frame watermark
+backend/glare_rescue.py   CLAHE and retinex enhancement
+backend/database.py       SQLite incident log
+src/pages/                launcher, tamper and crisis dashboards
+scripts/                  standalone experiments for each sensor check
+```
 
-The repository ignores runtime and cache files such as build output, Python caches, logs, and local database artifacts.
+## Known limits
 
-## Notes
-
-- The two demos are intentionally separate.
-- The launcher is the main entry point for both demos.
-- The crisis response view is for fire/fall monitoring and alert presentation.
-- The tamper view is for integrity and watermark-related monitoring.
-
-## Repository goal
-
-This repository is meant to demonstrate a practical multi-dashboard security project with:
-
-- a clear launcher
-- separate tamper and crisis experiences
-- local model/video asset handling
-- a minimal operator-focused UI
-
+- This is a hackathon build. Thresholds were tuned by hand on a few clips and there is no measured accuracy on a labelled dataset.
+- The watermark key is a constant in the source, which is fine for a demo and wrong for a deployment.
+- A model alone will raise false alarms, which is why Gate 2 puts a person in the loop before dispatch.
+- No automated tests.
